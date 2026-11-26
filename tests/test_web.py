@@ -40,6 +40,9 @@ class NoVision:
     def stream(self, channel):
         return None
 
+    def mosaic(self, channels, width, fps):
+        return None
+
     def send_frame(self, channel, jpeg):
         return False
 
@@ -682,7 +685,26 @@ def test_today_shows_every_camera_with_a_model_or_turned_on(client, app):
     with app.state.services.db.session() as session:
         session.add_all([Camera(id=i, name=f"Extra {i}", url=str(i), analysis="") for i in (5, 6, 7)])
     today = client.get("/").text
-    assert 'data-stream-for="' not in today and today.count('data-every="1000"') == 5  # more: a picture a second
+    # more: the ones in view come as video down one connection, and a picture a second until it opens
+    assert 'data-stream-for="' not in today and today.count('data-every="1000"') == 5
+    assert today.count('data-mosaic="') == 5 and 'data-mosaic="5"' in today
+
+
+def test_many_cameras_reach_the_browser_down_one_connection(client, app):
+    asked = []
+
+    class Sending(NoVision):
+        def mosaic(self, channels, width, fps):
+            asked.append((channels, width, fps))
+            return iter([b"frames"])
+
+    app.state.services.vision = Sending()
+    reply = client.get("/cameras-mosaic?ids=3,7,x&width=480")
+    assert reply.content == b"frames" and reply.headers["content-type"] == "application/octet-stream"
+    assert asked == [(["cam3", "cam7"], 480, 10.0)]
+    assert client.get("/cameras-mosaic?ids=").status_code == 404
+    app.state.services.vision = NoVision()
+    assert client.get("/cameras-mosaic?ids=3").status_code == 404  # the recognition service isn't running
 
 
 def test_people_show_when_any_face_camera_last_saw_them(client, app):

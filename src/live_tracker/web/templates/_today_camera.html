@@ -16,7 +16,9 @@
       {% if live_video %}
       <img src="/cameras/{{ c.id }}/stream" data-stream-for="{{ c.id }}" alt="{{ t('Live image from {name}', name=c.name) }}">
       {% else %}
-      <img src="/cameras/{{ c.id }}/frame.jpg" data-refresh="/cameras/{{ c.id }}/frame.jpg" data-every="1000" alt="{{ t('Live image from {name}', name=c.name) }}">
+      {# with many cameras, the ones in view arrive as video down one connection (app.js); until it opens, and
+         in a browser that can't, a picture a second #}
+      <img src="/cameras/{{ c.id }}/frame.jpg" data-mosaic="{{ c.id }}" data-refresh="/cameras/{{ c.id }}/frame.jpg" data-every="1000" alt="{{ t('Live image from {name}', name=c.name) }}">
       {% endif %}
       {% set open_live = t("Open {name} in Live", name=c.name) %}
       <a class="video-link" href="/live/{{ c.id }}" aria-label="{{ open_live }}" title="{{ open_live }}"></a>

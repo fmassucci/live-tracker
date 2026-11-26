@@ -21,6 +21,7 @@ from live_tracker.fire import FireSettings
 from live_tracker.i18n import Translator
 from live_tracker.models import CATALOG, file_state, files_of, model_state
 from live_tracker.objects import COMMON, DETECTORS, GROUPS, NAMES, SENSITIVITY, ObjectSettings
+from live_tracker.preview import MOSAIC, MOSAIC_FPS
 from live_tracker.recording import APPEAR, DAILY, DEFAULT_EVERY_S, INTERVAL, MAX_EVERY_S, MIN_EVERY_S, MODES
 from live_tracker.web.common import (
     KINDS, RECORDING_STATES, flash, fragment, page, recording_state, require_user, safe_next, services, tablet_address,
@@ -328,6 +329,19 @@ def camera_stream(request: Request, camera_id: int) -> Response:
     if chunks is None:
         raise HTTPException(404)
     return StreamingResponse(chunks, media_type=MJPEG, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/cameras-mosaic")
+def cameras_mosaic(request: Request, ids: str = "", width: int = 480, fps: float = MOSAIC_FPS) -> Response:
+    """The live pictures of several cameras down one connection, for a page that shows many at once.
+
+    A browser keeps only 6 connections open to one address, so a video for each camera stops at a few.
+    """
+    channels = [f"cam{int(i)}" for i in ids.split(",") if i.isdigit()]
+    chunks = services(request).vision.mosaic(channels, max(0, width), fps) if channels else None
+    if chunks is None:
+        raise HTTPException(404)
+    return StreamingResponse(chunks, media_type=MOSAIC, headers={"Cache-Control": "no-store"})
 
 
 def _address(source: str, url: str, current: str = "") -> str:

@@ -321,5 +321,39 @@ def test_the_web_ui_hands_over_pictures_through_the_local_port(cfg):
     assert received == [("cam1", b"picture"), ("cam2", b"picture")]
 
 
+def _mosaic_frames(chunks, count: int) -> list[tuple[str, np.ndarray]]:
+    """The first `count` pictures of a mosaic stream, each with its channel."""
+    data, frames = b"", []
+    for chunk in chunks:
+        data += chunk
+        while data and len(data) >= (head := 5 + data[0]):
+            size = int.from_bytes(data[head - 4:head], "big")
+            if len(data) < head + size:
+                break
+            name, jpeg, data = data[1:head - 4].decode(), data[head:head + size], data[head + size:]
+            if size:
+                frames.append((name, cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)))
+        if len(frames) >= count:
+            break
+    chunks.close()
+    return frames
+
+
+def test_several_cameras_come_smaller_down_one_connection(cfg):
+    preview = PreviewServer("127.0.0.1", cfg.preview.port)
+    preview.start()
+    preview.publish("cam1", np.zeros((480, 960, 3), np.uint8))
+    preview.publish("cam2", np.zeros((90, 160, 3), np.uint8))
+    preview.publish("cam3", np.zeros((90, 160, 3), np.uint8))  # not asked for
+    client = VisionClient(cfg.preview)
+    first = _mosaic_frames(client.mosaic(["cam1", "cam2", "cam9"], width=320, fps=15), 2)
+    chunks = client.mosaic(["cam1", "cam2"], width=320, fps=15)
+    preview.publish("cam2", np.zeros((90, 160, 3), np.uint8))
+    again = _mosaic_frames(chunks, 3)
+    preview.stop()
+    assert [(name, image.shape[:2]) for name, image in first] == [("cam1", (160, 320)), ("cam2", (90, 160))]
+    assert [name for name, _ in again] == ["cam1", "cam2", "cam2"]  # only what is new comes again
+
+
 def test_handing_over_a_picture_fails_quietly_without_the_service(cfg):
     assert not VisionClient(cfg.preview).send_frame("cam1", b"picture")

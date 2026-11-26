@@ -45,8 +45,15 @@ class VisionClient:
 
     def stream(self, channel: str) -> Iterator[bytes] | None:
         """The channel's MJPEG stream as raw chunks, or None when it isn't available."""
+        return self._chunks(f"{self._base}/{channel}.mjpg")
+
+    def mosaic(self, channels: list[str], width: int, fps: float) -> Iterator[bytes] | None:
+        """Several channels' frames down one connection (preview.mosaic_frame), or None when it isn't available."""
+        return self._chunks(f"{self._base}/mosaic?channels={','.join(channels)}&width={width}&fps={fps}")
+
+    def _chunks(self, url: str) -> Iterator[bytes] | None:
         try:
-            response = urllib.request.urlopen(f"{self._base}/{channel}.mjpg", timeout=30.0)
+            response = urllib.request.urlopen(url, timeout=30.0)
         except OSError:
             return None
 

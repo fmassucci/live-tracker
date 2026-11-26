@@ -123,17 +123,104 @@
     pick();
   }
 
-  // Camera pictures: a fresh one every few seconds, or as often as the picture asks (data-every, in ms).
+  // Many cameras on one page (data-mosaic): the ones in view play as video, all down one connection, since a
+  // browser keeps only 6 open to one address. Each frame comes as 1 byte, the length of the channel's name; the
+  // name ("cam7"); 4 bytes, the JPEG's length; the JPEG (preview.mosaic_frame). The connection opens again when
+  // the cameras in view change, and closes while the page is hidden.
+  const mosaic = new Map([...document.querySelectorAll("img[data-mosaic]")].map((img) => [img.dataset.mosaic, img]));
+  const camerasInView = new Set(); // camera ids
+  const streamed = new Map(); // camera id -> when its last frame came down the connection
+  const watching = mosaic.size > 0 && "IntersectionObserver" in window;
+  let camerasInViewChanged = () => {};
+  if (watching && window.ReadableStream && window.AbortController) {
+    let abort = null;
+    let timer = null;
+    const show = (id, jpeg) => {
+      const img = mosaic.get(id);
+      if (!img) return;
+      const old = img.src;
+      img.src = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
+      if (old.startsWith("blob:")) URL.revokeObjectURL(old);
+      streamed.set(id, Date.now());
+    };
+    // As wide as the widest picture shown, in steps, so viewers share the encoding. No wider than 640: three
+    // cameras in view then weigh about what a picture a second of twelve did. Live shows a camera whole.
+    const width = (ids) => {
+      const shown = Math.max(...ids.map((id) => mosaic.get(id).clientWidth)) * Math.min(window.devicePixelRatio || 1, 2);
+      return Math.min(640, Math.max(320, Math.ceil(shown / 160) * 160));
+    };
+    const read = async (ids, signal) => {
+      const response = await fetch(`/cameras-mosaic?ids=${ids.join(",")}&width=${width(ids)}`, { signal, cache: "no-store" });
+      if (!response.ok || !response.body) return;
+      const reader = response.body.getReader();
+      const text = new TextDecoder();
+      let buffer = new Uint8Array(0);
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        const joined = new Uint8Array(buffer.length + value.length);
+        joined.set(buffer);
+        joined.set(value, buffer.length);
+        buffer = joined;
+        let at = 0;
+        for (;;) { // every whole frame received so far
+          const name = at + 1 + (buffer[at] ?? 0);
+          if (buffer.length < name + 4) break;
+          const size = new DataView(buffer.buffer, buffer.byteOffset + name, 4).getUint32(0);
+          if (buffer.length < name + 4 + size) break;
+          if (size) show(text.decode(buffer.subarray(at + 1, name)).slice(3), buffer.slice(name + 4, name + 4 + size));
+          at = name + 4 + size;
+        }
+        buffer = buffer.slice(at);
+      }
+    };
+    const connect = () => {
+      if (abort) abort.abort();
+      abort = null;
+      const ids = [...camerasInView];
+      if (!ids.length || document.hidden) return;
+      const mine = new AbortController();
+      abort = mine;
+      read(ids, mine.signal).catch(() => {}).then(() => {
+        if (abort === mine) timer = setTimeout(connect, 2000); // it ended by itself: the service restarted
+      });
+    };
+    const changed = () => {
+      clearTimeout(timer);
+      timer = setTimeout(connect, 250);
+    };
+    document.addEventListener("visibilitychange", changed);
+    window.addEventListener("pagehide", () => abort && abort.abort());
+    mosaic.forEach((img) => img.addEventListener("error", () => streamed.delete(img.dataset.mosaic)));
+    camerasInViewChanged = changed;
+  }
+  if (watching) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) camerasInView.add(entry.target.dataset.mosaic);
+        else camerasInView.delete(entry.target.dataset.mosaic);
+      }
+      camerasInViewChanged();
+    }, { rootMargin: "150px" });
+    mosaic.forEach((img) => observer.observe(img));
+  }
+
+  // Camera pictures: a fresh one every few seconds, or as often as the picture asks (data-every, in ms). A
+  // mosaic's picture only while it is in view and no video is coming for it.
   const refreshing = [...document.querySelectorAll("img[data-refresh]")];
   if (refreshing.length) {
     const every = (img) => Number(img.dataset.every || 4000);
     const due = new Map(refreshing.map((img) => [img, Date.now() + every(img)]));
+    const resting = (img, now) => {
+      const id = img.dataset.mosaic;
+      return id && ((watching && !camerasInView.has(id)) || now - (streamed.get(id) ?? 0) < 3000);
+    };
     setInterval(() => {
       const now = Date.now();
       for (const img of refreshing) {
         if (now < due.get(img)) continue;
         due.set(img, now + every(img));
-        img.src = `${img.dataset.refresh}?t=${now}`;
+        if (!resting(img, now)) img.src = `${img.dataset.refresh}?t=${now}`;
       }
     }, 250);
   }
