@@ -9,6 +9,8 @@
   const MIN_EVERY_S = 5; // as recording.py
   const MAX_EVERY_S = 24 * 3600;
   const PHOTO_MB = 0.25; // a record's photo and its thumbnail, about
+  const numbers = new Intl.NumberFormat(document.documentElement.lang);
+  const tenths = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 });
 
   const interval = () => {
     const value = Number(field("every_value")?.value);
@@ -35,13 +37,13 @@
       rule.textContent = panel.dataset.none;
       return;
     }
-    const wait = Math.max(0, Math.round(Number(field("min_seconds")?.value) || 0));
+    const wait = Math.max(0, Math.round((Number(field("min_seconds")?.value) || 0) * 10) / 10); // tenths, as the field
     let mode = ["interval", "daily"].includes(field("record_mode")?.value) ? field("record_mode").value : "appear";
     if (mode === "interval" && field("record_while_present")?.checked === false) mode = "interval-back";
     const every = interval();
     const text = templates[wait ? mode : `${mode}-now`]
-      .replace("{seconds} ", `${wait}\u00a0`) // "2 s" stays on one line
-      .replace("{seconds}", String(wait))
+      .replace("{seconds} ", `${tenths.format(wait)}\u00a0`) // "0,5 s" stays on one line
+      .replace("{seconds}", tenths.format(wait))
       .replace("{every}", `${every.value || 0}\u00a0${every.unit}`);
     const [before, after] = text.split("{kinds}");
     const parts = [before];
@@ -95,8 +97,6 @@
 
   // When to record: what an interval adds up to in a day, for each person or kind of thing that stays
   const volume = form.querySelector("[data-volume]");
-  const numbers = new Intl.NumberFormat(document.documentElement.lang);
-  const tenths = new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 });
 
   const writeVolume = () => {
     const { seconds } = interval();
@@ -126,4 +126,68 @@
   form.addEventListener("input", refresh);
   form.addEventListener("change", refresh);
   refresh();
+})();
+
+// Analysis region: drag a box on the live image to limit where the AI looks. The whole frame is still shown
+// and recorded; only recognition is cropped to the box. Stored as "x,y,w,h" in fractions (camera.parse_region).
+(() => {
+  const input = document.querySelector("[data-region-input]");
+  const overlay = document.querySelector("[data-region-overlay]");
+  const rect = document.querySelector("[data-region-rect]");
+  const tools = document.querySelector("[data-region-tools]");
+  const clear = document.querySelector("[data-region-clear]");
+  if (!input || !overlay || !rect) return;
+  if (tools) tools.hidden = false; // the live image is on the page, so a box can be drawn
+  const MIN = 0.02; // a box smaller than this, in either direction, means the whole picture
+  const clamp = (n) => Math.min(Math.max(n, 0), 1);
+
+  const parse = (text) => {
+    const parts = (text || "").split(",").map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n)) || parts[2] <= 0 || parts[3] <= 0) return null;
+    return { x: parts[0], y: parts[1], w: parts[2], h: parts[3] };
+  };
+
+  const draw = (box) => {
+    rect.hidden = !box;
+    if (clear) clear.hidden = !box;
+    if (!box) return;
+    rect.style.left = `${box.x * 100}%`;
+    rect.style.top = `${box.y * 100}%`;
+    rect.style.width = `${box.w * 100}%`;
+    rect.style.height = `${box.h * 100}%`;
+  };
+
+  const store = (box) => {
+    input.value = box ? [box.x, box.y, box.w, box.h].map((n) => n.toFixed(4)).join(",") : "";
+    draw(box);
+  };
+
+  const at = (event) => {
+    const bounds = overlay.getBoundingClientRect();
+    return { x: clamp((event.clientX - bounds.left) / bounds.width), y: clamp((event.clientY - bounds.top) / bounds.height) };
+  };
+
+  const boxFrom = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+
+  let start = null;
+  store(parse(input.value));
+
+  overlay.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    overlay.setPointerCapture(event.pointerId);
+    start = at(event);
+    draw(boxFrom(start, start));
+  });
+  overlay.addEventListener("pointermove", (event) => {
+    if (start) draw(boxFrom(start, at(event)));
+  });
+  overlay.addEventListener("pointerup", (event) => {
+    if (!start) return;
+    const box = boxFrom(start, at(event));
+    start = null;
+    store(box.w < MIN || box.h < MIN ? null : box);
+  });
+  overlay.addEventListener("pointercancel", () => { start = null; store(parse(input.value)); });
+  if (clear) clear.addEventListener("click", () => store(null));
 })();
