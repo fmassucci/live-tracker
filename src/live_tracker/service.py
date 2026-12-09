@@ -1,6 +1,7 @@
 """The recognition service: every enabled camera from the database, each running its AI model (face
 recognition with its liveness check, people and objects, fire and smoke, or falls), and the device output each one
-switches, plus the devices (ESP32 boards and Tuya modules) with their connections (devices/).
+switches, plus the devices (ESP32 boards and Tuya modules) with their connections (devices/). It also saves and
+sends the day's timecard every night (timecard.py), since it is the part that is always running.
 
 Run it with `live-tracker run`. It keeps working on its own: the web UI can be stopped or
 restarted without affecting the devices. They share the database, and the web UI reads frames and
@@ -42,6 +43,7 @@ from live_tracker.pipeline import RateMeter, Recognizer, RepeatedFrames, Result
 from live_tracker.preview import PreviewServer
 from live_tracker.recording import APPEAR, DEFAULT_EVERY_S, RecordGate, RecordRule, decision_subject, last_recorded, thing
 from live_tracker.switching import make_switch
+from live_tracker.timecard import TimecardAutomation
 from live_tracker.video import VideoRecorder
 
 log = logging.getLogger(__name__)
@@ -203,6 +205,7 @@ class VisionService:
         self.video = VideoRecorder("" if source else video.dir, video.segment_minutes, video.keep_free_gb,
                                    video.ffmpeg, cfg.camera.reconnect_delay_s)
         self._streams: dict[str, list[str]] = {}  # each address recorded, with the cameras it carries
+        self.timecard = TimecardAutomation(self.db, self._translate)
 
     def translate(self, text: str) -> str:
         """UI text in the service's language, for what is drawn on the pictures."""
@@ -235,6 +238,7 @@ class VisionService:
             log.warning("no liveness check: a photo of a person would be accepted. Download it in Settings, AI models.")
         self.preview.start()
         self.devices.start()
+        self.timecard.start()
         last_purge = float("-inf")
         try:
             while not self._stop.is_set():
@@ -257,6 +261,7 @@ class VisionService:
             for source in self._sources.values():
                 source.stop()
             self.video.stop()
+            self.timecard.stop()
             self.devices.stop()
             self.preview.stop()
 

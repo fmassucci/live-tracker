@@ -11,11 +11,12 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -42,6 +43,7 @@ MODELS_VERSION = "models_version"  # a model was downloaded or removed
 DEVICES_VERSION = "devices_version"  # a device or one of its outputs was added, changed or removed
 STOP_REQUESTS = "stop_requests"  # bumped when Settings stops the system: the recognition service stops
 SCREEN_PIN = "screen_pin"  # hash of the PIN that keeps the recognition screen out of full screen; empty: none
+TIMECARD_AUTOMATION = "timecard_automation"  # the daily timecard's folder and addresses, as JSON (timecard.py)
 MAIL_ACCOUNT = "mail_account"  # the account the system sends email from, as JSON, password included (mail.py)
 
 
@@ -251,6 +253,32 @@ class DeviceCommand(Base):
     # "": waiting; "sent": being carried out; "ok"; "failed" (error says why); "late": dropped, never sent
     result: Mapped[str] = mapped_column(String(10), default="", index=True)
     error: Mapped[str] = mapped_column(String(200), default="")
+
+
+class TimecardDay(Base):
+    """What came of one day's timecard, saved and emailed by itself (timecard.py): where the file went and to whom,
+    or why it couldn't be done yet. A day that failed is tried again at `retry_at`."""
+
+    __tablename__ = "timecard_days"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    people: Mapped[int] = mapped_column(Integer, default=0)  # rows in the file
+    # "waiting": not tried yet; "done"; "failed" (file_problem says why, a key of timecard.FILE_PROBLEMS)
+    file_state: Mapped[str] = mapped_column(String(10), default="waiting")
+    file_at: Mapped[datetime | None] = mapped_column(DateTime)
+    file_path: Mapped[str] = mapped_column(String(500), default="")  # the file, or the folder it couldn't go to
+    file_problem: Mapped[str] = mapped_column(String(20), default="")
+    file_detail: Mapped[str] = mapped_column(String(300), default="")  # what the operating system said
+    # The same for the email (mail.PROBLEMS), plus "off": no address was set when the day ended
+    mail_state: Mapped[str] = mapped_column(String(10), default="off")
+    mail_at: Mapped[datetime | None] = mapped_column(DateTime)
+    mail_to: Mapped[str] = mapped_column(String(500), default="")
+    mail_problem: Mapped[str] = mapped_column(String(20), default="")
+    # What the mail server said; once sent, the addresses it refused while it took the others
+    mail_detail: Mapped[str] = mapped_column(String(300), default="")
+    tries: Mapped[int] = mapped_column(Integer, default=0)
+    tried_at: Mapped[datetime | None] = mapped_column(DateTime)
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime)  # None: the next time the service looks
 
 
 class Setting(Base):
