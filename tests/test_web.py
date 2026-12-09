@@ -434,11 +434,13 @@ def test_records_download_as_a_spreadsheet_and_pictures(app, cfg, client):
 def test_the_timecard_has_each_person_s_first_and_last_time_of_the_day(app, cfg, client):
     with app.state.services.db.session() as session:
         ana = Person(name="Ana", registration="1042")
-        session.add(ana)
+        gate, yard = Camera(name="Portaria", url="rtsp://gate"), Camera(name="Pátio", url="rtsp://yard")
+        session.add_all([ana, gate, yard])
         session.flush()
-        for hour in (12, 7, 17):  # any order, any camera: the first and the last count
+        for hour, camera in ((12, yard), (7, gate), (17, yard)):  # any order, any camera: the first and the last count
             session.add(Event(at=datetime(2026, 10, 22, hour, 58), kind="recognized", person_id=ana.id,
-                              person_name="Ana", score=0.7, action="", model="auraface", liveness="none"))
+                              person_name="Ana", camera_id=camera.id, score=0.7, action="", model="auraface",
+                              liveness="none"))
     _record(app, cfg, datetime(2026, 10, 22, 8, 5), name="Bia")  # deleted since; once, so no time out
     _record(app, cfg, datetime(2026, 10, 22, 9, 0), kind="unknown", name=None)  # nobody: left out
     _record(app, cfg, datetime(2026, 10, 24, 8, 3))  # after the period
@@ -450,9 +452,9 @@ def test_the_timecard_has_each_person_s_first_and_last_time_of_the_day(app, cfg,
         client.post("/settings/data/timecard").headers["content-disposition"]
     )
     assert response.content.decode("utf-8-sig").splitlines() == [
-        "Data;Nome;Matrícula;Hora de entrada;Hora de saída",
-        "2026-10-22;Ana;1042;07:58:00;17:58:00",
-        "2026-10-22;Bia;;08:05:00;Sem saída",
+        "Data;Nome;Matrícula;Hora de entrada;Câmera de entrada;Hora de saída;Câmera de saída",
+        "2026-10-22;Ana;1042;07:58:00;Portaria;17:58:00;Pátio",
+        "2026-10-22;Bia;;08:05:00;;Sem saída;",
     ]
     assert client.post("/settings/data/timecard", data={"start": "2026-11-01"}).url.path == "/settings"
 

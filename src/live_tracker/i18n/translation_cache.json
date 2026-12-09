@@ -79,6 +79,8 @@
     "Cake": "Bolo",
     "Camera": "Câmera",
     "Camera connected to this PC": "Câmera conectada neste PC",
+    "Camera in": "Câmera de entrada",
+    "Camera out": "Câmera de saída",
     "Camera password": "Senha da câmera",
     "Camera turned off: {name}.": "Câmera desligada: {name}.",
     "Camera turned on: {name}.": "Câmera ligada: {name}.",
