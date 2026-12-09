@@ -42,6 +42,7 @@ MODELS_VERSION = "models_version"  # a model was downloaded or removed
 DEVICES_VERSION = "devices_version"  # a device or one of its outputs was added, changed or removed
 STOP_REQUESTS = "stop_requests"  # bumped when Settings stops the system: the recognition service stops
 SCREEN_PIN = "screen_pin"  # hash of the PIN that keeps the recognition screen out of full screen; empty: none
+MAIL_ACCOUNT = "mail_account"  # the account the system sends email from, as JSON, password included (mail.py)
 
 
 class Base(DeclarativeBase):

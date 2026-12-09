@@ -1,11 +1,12 @@
 import hashlib
+import smtplib
 import socket
 import threading
 
 import numpy as np
 import pytest
 
-from live_tracker import models
+from live_tracker import mail, models
 from live_tracker.config import Config
 from live_tracker.db import Database
 from live_tracker.faces import ARCFACE_TEMPLATE, Face
@@ -88,3 +89,67 @@ def textured(color: tuple[int, int, int], size: int = 480) -> np.ndarray:
     rng = np.random.default_rng(sum(color))
     noise = rng.integers(-40, 40, (size, size, 3))
     return np.clip(np.array(color) + noise, 0, 255).astype(np.uint8)
+
+
+class FakeMailServer:
+    """Stands in for the outgoing mail server: keeps the messages it is given, or fails the way it is told to."""
+
+    def __init__(self) -> None:
+        self.connections: list[tuple[str, int, str]] = []  # host, port, and "ssl", "starttls" or "none"
+        self.logins: list[tuple[str, str]] = []
+        self.messages: list = []
+        self.connect_error: Exception | None = None  # raised instead of connecting
+        self.login_error: Exception | None = None
+        self.refused: list[str] = []  # addresses it won't deliver to
+
+    def plain(self, host, port, timeout=None):
+        return self._connect(host, port, "none")
+
+    def ssl(self, host, port, timeout=None, context=None):
+        return self._connect(host, port, "ssl")
+
+    def _connect(self, host, port, security):
+        if self.connect_error:
+            raise self.connect_error
+        self.connections.append((host, port, security))
+        return _MailConnection(self)
+
+
+class _MailConnection:
+    def __init__(self, server: FakeMailServer) -> None:
+        self._server = server
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def starttls(self, context=None) -> None:
+        host, port, _ = self._server.connections[-1]
+        self._server.connections[-1] = (host, port, "starttls")
+
+    def login(self, username, password) -> None:
+        if self._server.login_error:
+            raise self._server.login_error
+        self._server.logins.append((username, password))
+
+    def send_message(self, message) -> dict:
+        to = [address.strip() for address in message["To"].split(",")]
+        refused = {address: (550, b"No such user") for address in to if address in self._server.refused}
+        if len(refused) == len(to):
+            raise smtplib.SMTPRecipientsRefused(refused)
+        self._server.messages.append(message)
+        return refused
+
+
+@pytest.fixture
+def mail_server(monkeypatch) -> FakeMailServer:
+    """No email leaves the tests: whatever the system sends goes to this server."""
+    server = FakeMailServer()
+    monkeypatch.setattr(mail.smtplib, "SMTP", server.plain)
+    monkeypatch.setattr(mail.smtplib, "SMTP_SSL", server.ssl)
+    return server

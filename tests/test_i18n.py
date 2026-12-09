@@ -12,7 +12,7 @@ from live_tracker import faces, falls, fire, i18n, objects, pipeline
 
 SRC = Path(__file__).parents[1] / "src" / "live_tracker"
 TEMPLATE_KEY = re.compile(r"""\bt\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')""")
-PYTHON_FILES = [*sorted((SRC / "web").glob("*.py")), SRC / "users.py", SRC / "importer.py"]
+PYTHON_FILES = [*sorted((SRC / "web").glob("*.py")), SRC / "users.py", SRC / "importer.py", SRC / "mail.py"]
 
 
 def template_keys() -> set[str]:
