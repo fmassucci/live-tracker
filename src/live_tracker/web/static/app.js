@@ -276,7 +276,10 @@
 
   // Slow forms (saving photos, taking photos): show that something is happening.
   document.addEventListener("submit", (event) => {
-    const button = event.target.querySelector("button[data-busy-text]");
+    // The button that sent the form, when one did: a form with two buttons only marks the one pressed.
+    const button = event.submitter
+      ? event.submitter.closest("button[data-busy-text]")
+      : event.target.querySelector("button[data-busy-text]");
     if (button && !event.defaultPrevented) {
       button.setAttribute("aria-busy", "true");
       button.textContent = button.dataset.busyText;
