@@ -279,8 +279,10 @@
         <span class="hint">{{ t("Leave the dates empty to include every record.") }}</span>
         <div class="actions" style="margin: 16px 0 8px">
           <button class="button" formnovalidate>{{ icon("download") }}{{ t("Download .zip") }}</button>
+          <button class="button button-quiet" formaction="/settings/data/timecard" formnovalidate>{{ icon("download") }}{{ t("Download timecard") }}</button>
         </div>
         <span class="hint">{{ t("A spreadsheet of the records (CSV) and their pictures. The pictures show people's faces: keep the file somewhere safe.") }}</span>
+        <span class="hint">{{ t("Timecard: a spreadsheet (CSV) with one line per person and day, with the first and the last time they were recognized at any camera. People who weren't recognized are left out.") }}</span>
         <div class="danger-zone" style="margin-top: 18px">
           <label class="check"><input type="checkbox" name="confirm" value="true" required><span>{{ t("I understand this can't be undone") }}</span></label>
           <button class="button button-danger" formaction="/settings/data/delete">{{ icon("trash") }}{{ t("Delete records and pictures") }}</button>

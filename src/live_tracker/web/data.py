@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import func, select
 
-from live_tracker.db import Camera, Event, audit
+from live_tracker.db import Camera, Event, Person, audit
 from live_tracker.events import delete_events, in_period
 from live_tracker.i18n import Translator
 from live_tracker.web.common import (
@@ -80,6 +80,31 @@ def export_records(
              [(s.cfg.paths.data_dir / picture, picture) for picture in pictures.values()]),
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.zip"},
+    )
+
+
+@router.post("/settings/data/timecard")
+def export_timecard(
+    request: Request, start: str = Form(""), end: str = Form(""), user: str = Depends(require_admin)
+) -> Response:
+    """A spreadsheet with each person's first and last recognition of each day, at any camera."""
+    first, last = _period(start, end)
+    with services(request).db.session() as session:
+        seen = session.execute(
+            select(Event.person_id, Event.person_name, Event.at)
+            .where(in_period(first, last), Event.kind == "recognized").order_by(Event.at)
+        ).all()
+        people = {p.id: (p.name, p.registration) for p in session.scalars(select(Person))}
+        if seen:
+            audit(session, user, "timecard downloaded", f"{_describe(first, last)}: {len(seen)}")
+    if not seen:
+        flash(request, "No one was recognized in this period.", "bad")
+        return RedirectResponse("/settings#data", status_code=303)
+    t = translator(request)
+    name = f"{t('Timecard').replace(' ', '_')}_{seen[0].at:%Y-%m-%d}_{seen[-1].at:%Y-%m-%d}"
+    return Response(
+        _timecard(seen, people, t), media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.csv"},
     )
 
 
@@ -158,6 +183,30 @@ def _table(events: list[Event], pictures: dict[int, str], camera_names: dict[int
             camera_names.get(e.camera_id, ""), t(ACTIONS[e.action]) if e.action in ACTIONS else "",
             t.number(e.score), pictures.get(e.id, ""),
         ])
+    return text.getvalue().encode("utf-8-sig")
+
+
+def _timecard(seen: list, people: dict[int, tuple[str, str]], t: Translator) -> bytes:
+    """One row per person and day: when they were first and last recognized. `seen` is in order of time.
+
+    Someone recognized only once in a day has no time out, which the row says in words.
+    A person deleted since then keeps the name their records have, with no registration number.
+    """
+    days: dict[tuple, list[datetime]] = {}
+    for person_id, person_name, at in seen:
+        times = days.setdefault((at.date(), person_id if person_id in people else person_name), [at, at])
+        times[1] = at
+    table = []
+    for (day, person), (time_in, time_out) in days.items():
+        person_name, registration = people.get(person) or (person or "", "")
+        table.append([
+            day.isoformat(), person_name, registration, time_in.strftime("%H:%M:%S"),
+            time_out.strftime("%H:%M:%S") if time_out > time_in else t("No time out"),
+        ])
+    text = io.StringIO()
+    rows = csv.writer(text, delimiter=";" if t.language == "pt" else ",")
+    rows.writerow([t("Date"), t("Name"), t("Registration number"), t("Time in"), t("Time out")])
+    rows.writerows(sorted(table, key=lambda row: (row[0], row[1].casefold())))
     return text.getvalue().encode("utf-8-sig")
 
 
