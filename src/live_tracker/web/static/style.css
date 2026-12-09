@@ -606,6 +606,11 @@ a.entry-name:hover { color: var(--orange-ink); }
 .picker-icon { width: 30px; height: 30px; margin: 0 auto 10px; color: var(--orange); stroke-width: 1.5; }
 .picker p + p { margin-top: 4px; }
 .picker .button { margin-top: 14px; }
+.picker-actions { display: flex; flex-wrap: wrap; gap: 0 10px; justify-content: center; }
+/* The camera connected to this computer, opened in the picker to take photos (photos.js) */
+.webcam { display: grid; gap: 4px; justify-items: center; margin-top: 16px; }
+.webcam[hidden], .webcam video[hidden] { display: none; }
+.webcam video { width: min(100%, 480px); border-radius: var(--radius-media); background: var(--video); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; list-style: none; margin: 16px 0 0; padding: 0; text-align: left; }
 .tile { position: relative; overflow: hidden; border-radius: 12px; background: var(--surface); box-shadow: 0 0 0 2px var(--line); }
 .tile img { width: 100%; aspect-ratio: 1; object-fit: cover; }

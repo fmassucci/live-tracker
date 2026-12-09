@@ -75,6 +75,56 @@
       add([...event.dataTransfer.files]);
     });
 
+    // The camera connected to this computer: each photo taken joins the chosen ones, and is checked like them.
+    // A browser only opens a camera on the computer's own address (127.0.0.1) or over https.
+    const webcam = picker.querySelector("[data-webcam]");
+    if (webcam) {
+      const video = webcam.querySelector("[data-webcam-video]");
+      const message = webcam.querySelector("[data-webcam-message]");
+      const shot = webcam.querySelector("[data-webcam-shot]");
+      let stream = null;
+      let taken = 0;
+      const close = () => {
+        if (stream) stream.getTracks().forEach((track) => track.stop());
+        stream = null;
+        video.srcObject = null;
+        webcam.hidden = true;
+      };
+      picker.querySelector("[data-webcam-open]").addEventListener("click", async () => {
+        if (stream) return;
+        webcam.hidden = false;
+        message.textContent = "";
+        shot.disabled = true;
+        video.hidden = true;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          message.textContent = text.webcamUnavailable;
+          return;
+        }
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false,
+          });
+          video.srcObject = stream;
+          video.hidden = false;
+          shot.disabled = false;
+        } catch {
+          message.textContent = text.webcamRefused;
+        }
+      });
+      shot.addEventListener("click", () => {
+        if (!video.videoWidth) return; // the camera's first picture hasn't arrived yet
+        const canvas = document.createElement("canvas");
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext("2d").drawImage(video, 0, 0);
+        canvas.toBlob((blob) => {
+          if (blob) add([new File([blob], `camera-${++taken}.jpg`, { type: "image/jpeg" })]);
+        }, "image/jpeg", 0.92);
+      });
+      webcam.querySelector("[data-webcam-close]").addEventListener("click", close);
+      window.addEventListener("pagehide", close);
+    }
+
     // Photos need the LGPD confirmation; say so before sending rather than after.
     const informed = form.querySelector('input[name="informed"]');
     if (informed) {

@@ -12,6 +12,7 @@ dependencies = [
     "alembic>=1.13",
     "cryptography>=42",
     "fastapi>=0.110",
+    "imageio-ffmpeg>=0.5",
     "itsdangerous>=2.1",
     "jinja2>=3.1",
     "numpy>=1.26",

@@ -6,14 +6,28 @@
      data-checking="{{ t('Checking...') }}"
      data-remove="{{ t('Remove') }}"
      data-failed="{{ t('Could not check this photo now. It is checked again when you save.') }}"
-     data-informed-required="{{ t('Confirm that the person was told how their face is used before adding photos.') }}">
+     data-informed-required="{{ t('Confirm that the person was told how their face is used before adding photos.') }}"
+     data-webcam-unavailable="{{ t('The browser only opens the camera on the address of this computer itself or over https.') }}"
+     data-webcam-refused="{{ t('The camera could not be opened. Check that one is connected and that the browser may use it.') }}">
   {{ icon("upload", "picker-icon") }}
   <p><strong>{{ t("Drop photos here") }}</strong></p>
   <p class="muted small">{{ t("or choose them from this computer. On a phone you can take them with the camera.") }}</p>
-  <label class="button button-quiet">
-    {{ t("Choose photos") }}
-    <input class="visually-hidden" type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple data-picker-input>
-  </label>
+  <div class="picker-actions">
+    <label class="button button-quiet">
+      {{ t("Choose photos") }}
+      <input class="visually-hidden" type="file" name="photos" accept="image/jpeg,image/png,image/webp" multiple data-picker-input>
+    </label>
+    <button type="button" class="button button-quiet" data-webcam-open>{{ icon("camera") }}{{ t("Camera connected to this PC") }}</button>
+  </div>
+  {# the webcam of the computer the browser runs on: each photo taken joins the chosen ones (static/photos.js) #}
+  <div class="webcam" data-webcam hidden>
+    <video data-webcam-video autoplay playsinline muted></video>
+    <p class="muted small" data-webcam-message role="status"></p>
+    <div class="picker-actions">
+      <button type="button" class="button" data-webcam-shot>{{ icon("camera") }}{{ t("Take photo") }}</button>
+      <button type="button" class="button button-quiet" data-webcam-close>{{ t("Close camera") }}</button>
+    </div>
+  </div>
   <ul class="tiles" data-picker-tiles aria-live="polite"></ul>
 </div>
 <ul class="tips">

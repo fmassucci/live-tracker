@@ -23,7 +23,34 @@ log = logging.getLogger(__name__)
 TRANSPORTS = ("tcp", "udp")
 OPEN_TIMEOUT_MS = 5000
 BROWSER = "browser://"  # the start of the address of a camera a browser films for (PushedCamera)
+MAX_RECONNECT_S = 30.0  # a camera that stays away is tried this often, after waits that double from the first
+# A camera refusing the login (RTSP 401/403) is left alone this long. Many lock out an address that keeps failing,
+# and only let it in again after a while without tries: retrying every few seconds keeps them locked for good.
+AUTH_RETRY_S = 300.0
 _options_lock = threading.Lock()
+_refused: dict[str, float] = {}  # address -> time.monotonic() until which it is left alone
+_refused_lock = threading.Lock()
+
+
+def mark_refused(source: str, seconds: float = AUTH_RETRY_S) -> None:
+    """The camera refused the login: everything connecting to `source` waits `seconds` before trying again.
+
+    OpenCV doesn't say why a camera didn't open, so the video recorder, which reads FFmpeg's own words, tells.
+    """
+    with _refused_lock:
+        _refused[source] = time.monotonic() + seconds
+
+
+def refused_for(source: str) -> float:
+    """How many seconds more `source` is left alone after refusing the login; 0 when it may be tried."""
+    with _refused_lock:
+        return max(0.0, _refused.get(source, 0.0) - time.monotonic())
+
+
+def clear_refused(source: str) -> None:
+    """Try `source` at once: a camera started again, after someone may have fixed it."""
+    with _refused_lock:
+        _refused.pop(source, None)
 
 
 @dataclass(frozen=True)
@@ -201,6 +228,7 @@ class Camera(FrameSource):
         self._thread = threading.Thread(target=self._run, name="camera", daemon=True)
 
     def start(self) -> Camera:
+        clear_refused(self._source)
         self._thread.start()
         return self
 
@@ -209,11 +237,18 @@ class Camera(FrameSource):
         self._thread.join(timeout=10)
 
     def _run(self) -> None:
-        transport = TRANSPORTS[0]
+        transport, delay = TRANSPORTS[0], self._reconnect_delay_s
         while not self._stop.is_set():
+            refused = refused_for(self._source)
+            if refused:
+                log.warning("camera %s refused the login (a wrong password, or locked out after too many tries); "
+                            "trying again in %.0fs", redact(self._source), refused)
+                self._stop.wait(refused)
+                continue
             capture = open_capture(self._source, transport)
             if capture.isOpened():
                 log.info("camera connected: %s%s", redact(self._source), " over UDP" if transport == "udp" else "")
+                delay = self._reconnect_delay_s
                 self._read_until_failure(capture)
             elif is_rtsp(self._source):  # the camera may only stream over the other transport
                 transport = "udp" if transport == "tcp" else "tcp"
@@ -222,8 +257,9 @@ class Camera(FrameSource):
                 break
             if self._is_file:
                 continue
-            log.warning("camera unavailable: %s; retrying in %.0fs", redact(self._source), self._reconnect_delay_s)
-            self._stop.wait(self._reconnect_delay_s)
+            log.warning("camera unavailable: %s; retrying in %.0fs", redact(self._source), delay)
+            self._stop.wait(delay)
+            delay = min(delay * 2, max(MAX_RECONNECT_S, self._reconnect_delay_s))
         self._end()
 
     def _read_until_failure(self, capture: cv2.VideoCapture) -> None:

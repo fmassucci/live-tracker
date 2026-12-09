@@ -126,6 +126,12 @@ def test_every_page_renders_in_both_languages(client, path):
     assert 'lang="pt-BR"' in client.get(path).text
 
 
+def test_photos_can_be_taken_with_the_camera_connected_to_this_computer(client):
+    form = client.get("/people/new").text
+    assert "Escolher fotos" in form and "Câmera conectada neste PC" in form
+    assert "data-webcam-open" in form and "Tirar foto" in form and "Fechar câmera" in form
+
+
 def test_adding_a_person_with_a_photo(client):
     ok, png = cv2.imencode(".png", np.full((480, 480, 3), 128, np.uint8) + np.random.default_rng(1).integers(0, 60, (480, 480, 3)).astype(np.uint8))
     response = client.post(
@@ -276,6 +282,7 @@ def test_only_administrators_see_the_database_and_add_accounts(app, client, open
         assert cashier.post("/settings/users", data={"username": "chefe", "password": "senha-do-chefe",
                                                      "administrator": "true"}).status_code == 403
         assert cashier.post("/settings/data/export").status_code == 403
+        assert cashier.post("/settings/data/timecard").status_code == 403
         assert cashier.post("/settings/data/delete", data={"confirm": "true"}).status_code == 403
         assert cashier.get("/settings/data/summary").status_code == 403
         assert cashier.post("/settings/data-folder").status_code == 403
@@ -426,6 +433,29 @@ def test_records_download_as_a_spreadsheet_and_pictures(app, cfg, client):
         f"2026-10-23;08:01:00;;Não reconhecido;;modo de teste, nada acionado;0,71;{second}",
     ]
     assert client.post("/settings/data/export", data={"start": "2026-11-01"}).url.path == "/settings"  # nothing to send
+
+
+def test_the_timecard_has_each_person_s_first_and_last_time_of_the_day(app, cfg, client):
+    with app.state.services.db.session() as session:
+        ana = Person(name="Ana", registration="1042")
+        session.add(ana)
+        session.flush()
+        for hour in (12, 7, 17):  # any order, any camera: the first and the last count
+            session.add(Event(at=datetime(2026, 10, 22, hour, 58), kind="recognized", person_id=ana.id,
+                              person_name="Ana", score=0.7, action="", model="auraface", liveness="none"))
+    _record(app, cfg, datetime(2026, 10, 22, 8, 5), name="Bia")  # deleted since; once, so no time out
+    _record(app, cfg, datetime(2026, 10, 22, 9, 0), kind="unknown", name=None)  # nobody: left out
+    _record(app, cfg, datetime(2026, 10, 24, 8, 3))  # after the period
+    response = client.post("/settings/data/timecard", data={"start": "2026-10-22", "end": "2026-10-23"})
+    assert response.headers["content-disposition"] == (
+        "attachment; filename*=UTF-8''Cart%C3%A3o_de_ponto_2026-10-22_2026-10-22.csv"
+    )
+    assert response.content.decode("utf-8-sig").splitlines() == [
+        "Data;Nome;Matrícula;Hora de entrada;Hora de saída",
+        "2026-10-22;Ana;1042;07:58:00;17:58:00",
+        "2026-10-22;Bia;;08:05:00;Sem saída",
+    ]
+    assert client.post("/settings/data/timecard", data={"start": "2026-11-01"}).url.path == "/settings"
 
 
 def test_the_count_follows_the_days_chosen(app, cfg, client):

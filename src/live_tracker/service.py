@@ -42,6 +42,7 @@ from live_tracker.pipeline import RateMeter, Recognizer, RepeatedFrames, Result
 from live_tracker.preview import PreviewServer
 from live_tracker.recording import APPEAR, DEFAULT_EVERY_S, RecordGate, RecordRule, decision_subject, last_recorded, thing
 from live_tracker.switching import make_switch
+from live_tracker.video import VideoRecorder
 
 log = logging.getLogger(__name__)
 
@@ -198,6 +199,10 @@ class VisionService:
         self._sources: dict[str, Camera | PushedCamera] = {}  # by address: the cameras cut from one picture share it
         self._versions: dict[str, str | None] = {}
         self._stop = threading.Event()
+        video = cfg.video
+        self.video = VideoRecorder("" if source else video.dir, video.segment_minutes, video.keep_free_gb,
+                                   video.ffmpeg, cfg.camera.reconnect_delay_s)
+        self._streams: dict[str, list[str]] = {}  # each address recorded, with the cameras it carries
 
     def translate(self, text: str) -> str:
         """UI text in the service's language, for what is drawn on the pictures."""
@@ -239,6 +244,7 @@ class VisionService:
                     purged = purge_events(self.db, self.cfg.paths.data_dir, self.cfg.storage.retention_days)
                     if purged:
                         log.info("deleted %d events older than %d days", purged, self.cfg.storage.retention_days)
+                self.video.tick(self._streams)
                 self.preview.set_status(self._status())
                 if self.source and self._workers and all(w.ended for w in self._workers.values()):
                     break
@@ -250,6 +256,7 @@ class VisionService:
                 worker.stop()
             for source in self._sources.values():
                 source.stop()
+            self.video.stop()
             self.devices.stop()
             self.preview.stop()
 
@@ -390,6 +397,11 @@ class VisionService:
                 log.info("camera %s started%s", spec.name, " (switches a device)" if spec.output_id else "")
         if not self._workers:
             log.warning("no cameras: add one in the web UI (Cameras)")
+        streams: dict[str, list[str]] = {}
+        for spec in specs:
+            streams.setdefault(spec.url, []).append(spec.name)
+        self._streams = streams
+        self.video.apply(streams)
 
     def _open(self, url: str) -> Camera | PushedCamera:
         if is_browser(url):
@@ -403,5 +415,6 @@ class VisionService:
             "devices_mode": self.cfg.devices.mode,
             "people": len(self.gallery.people),
             "cameras": {str(spec_id or 0): worker.status for spec_id, worker in self._workers.items()},
+            "video": self.video.status(),
             **self.devices.status(),
         }

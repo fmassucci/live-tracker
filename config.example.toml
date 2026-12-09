@@ -63,6 +63,14 @@ language = "pt"          # "pt" or "en": default for new sessions, the recogniti
 [storage]
 retention_days = 90      # records and their pictures older than this are deleted
 
+[video]
+# Continuous recording of every camera, in files of segment_minutes each, one folder per camera, in dir. When the
+# disk has less than keep_free_gb free, the oldest files are deleted. Use a disk of its own: dir = "" records nothing.
+dir = ""
+segment_minutes = 10
+keep_free_gb = 20
+ffmpeg = ""              # the FFmpeg program; "": one on the PATH, or the one the imageio-ffmpeg package brings
+
 [paths]
 data_dir = "data"
 models_dir = "models"

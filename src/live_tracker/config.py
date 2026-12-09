@@ -93,6 +93,15 @@ class StorageConfig:
 
 
 @dataclass
+class VideoConfig:
+    # Continuous recording of every camera (video.py): the folder, on a disk of its own; "": no recording.
+    dir: str = ""
+    segment_minutes: int = 10  # one file per camera every this many minutes
+    keep_free_gb: float = 20.0  # the oldest files are deleted to keep this much room on the disk
+    ffmpeg: str = ""  # the FFmpeg program; "": one on the PATH, or the one the imageio-ffmpeg package brings
+
+
+@dataclass
 class PathsConfig:
     data_dir: Path = Path("data")
     models_dir: Path = Path("models")
@@ -110,6 +119,7 @@ class Config:
     preview: PreviewConfig = field(default_factory=PreviewConfig)
     web: WebConfig = field(default_factory=WebConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
+    video: VideoConfig = field(default_factory=VideoConfig)
     paths: PathsConfig = field(default_factory=PathsConfig)
 
     @property

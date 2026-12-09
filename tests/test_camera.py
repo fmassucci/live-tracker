@@ -1,12 +1,15 @@
 import re
 import socket
 import threading
+import time
 
 import cv2
 import numpy as np
 import pytest
 
+from live_tracker import camera as camera_module
 from live_tracker.camera import (
+    Camera,
     Frame,
     PushedCamera,
     is_browser,
@@ -140,3 +143,53 @@ def test_stopping_a_camera_a_browser_films_for_ends_it():
 def test_each_camera_a_browser_films_for_has_its_own_address():
     first, second = new_browser_source(), new_browser_source()
     assert first != second and is_browser(first) and not is_browser("rtsp://admin:x@192.168.0.2:554/onvif1")
+
+
+class _Closed:
+    """A capture of a camera that didn't answer."""
+
+    def isOpened(self) -> bool:
+        return False
+
+    def release(self) -> None:
+        pass
+
+
+def _tries(monkeypatch, wanted: int, on_try=None) -> list[float]:
+    """When a Camera tried to connect, up to `wanted` tries, to a camera that never answers."""
+    tried: list[float] = []
+    done = threading.Event()
+
+    def open_capture(source: str, transport: str) -> _Closed:
+        tried.append(time.monotonic())
+        if on_try:
+            on_try(source, len(tried))
+        if len(tried) >= wanted:
+            done.set()
+        return _Closed()
+
+    monkeypatch.setattr(camera_module, "open_capture", open_capture)
+    camera = Camera("rtsp://admin:x@192.168.0.9:554/onvif2", reconnect_delay_s=0.02).start()
+    try:
+        assert done.wait(10)
+    finally:
+        camera.stop()
+    return tried
+
+
+def test_a_camera_that_stays_away_is_tried_less_and_less_often(monkeypatch):
+    monkeypatch.setattr(camera_module, "MAX_RECONNECT_S", 0.08)
+    tried = _tries(monkeypatch, 6)
+    waits = [b - a for a, b in zip(tried, tried[1:])]
+    assert waits[0] < 0.06 and waits[2] >= 0.07  # 0.02, 0.04, 0.08, then no longer
+    assert all(wait < 0.5 for wait in waits)
+
+
+def test_a_camera_that_refused_the_login_is_left_alone_for_a_while(monkeypatch):
+    def refuse(source: str, attempt: int) -> None:
+        if attempt == 1:  # the recorder read the camera's 403 meanwhile
+            camera_module.mark_refused(source, 0.5)
+
+    tried = _tries(monkeypatch, 2, refuse)
+    assert tried[1] - tried[0] >= 0.5
+    assert camera_module.refused_for("rtsp://admin:x@192.168.0.9:554/onvif2") == 0
