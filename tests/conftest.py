@@ -132,6 +132,10 @@ class _MailConnection:
         host, port, _ = self._server.connections[-1]
         self._server.connections[-1] = (host, port, "starttls")
 
+    def auth(self, mechanism, authobject, **options) -> None:
+        """What smtplib's login is made of. Not used here: test_mail.py signs in to a server that really talks."""
+        raise NotImplementedError
+
     def login(self, username, password) -> None:
         if self._server.login_error:
             raise self._server.login_error

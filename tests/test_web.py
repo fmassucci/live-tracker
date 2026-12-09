@@ -576,7 +576,8 @@ def test_save_and_test_now_saves_today_s_file_and_sends_it(app, cfg, client, fol
     mail_server.login_error = smtplib.SMTPAuthenticationError(535, b"5.7.8 Authentication failed")
     response = client.post("/settings/timecard/automation", data={**form, "folder": str(folder / "nenhuma")})
     assert "Teste: o arquivo não foi salvo. A pasta não foi encontrada." in response.text
-    assert ("Teste: o e-mail não foi enviado. O servidor de e-mail recusou o usuário ou a senha. "
+    assert ("Teste: o e-mail não foi enviado. O servidor de e-mail recusou o usuário ou a senha. O Gmail e alguns "
+            "outros pedem uma senha de app no lugar da senha da conta. "
             "535 5.7.8 Authentication failed") in response.text
     # No address: only the folder is tried.
     response = client.post("/settings/timecard/automation", data={"folder": str(folder), "test": "true"})

@@ -27,7 +27,8 @@ SECURITIES = {"starttls": "STARTTLS (port 587)", "ssl": "SSL/TLS (port 465)", "n
 # Why a message wasn't sent, as people read it (MailError.problem).
 PROBLEMS = {
     "no-account": "The account that sends the emails isn't filled in.",
-    "login": "The mail server refused the user name or the password.",
+    "login": "The mail server refused the user name or the password. Gmail and some others ask for an app password "
+             "instead of the account's own.",
     "addresses": "The mail server refused the addresses the message goes to.",
     "sender": "The mail server refused the address the message comes from.",
     "security": "The protected connection to the mail server failed. Check the port and the security chosen.",
@@ -111,7 +112,7 @@ def send(account: MailAccount, to: list[str], subject: str, text: str, csv: tupl
     try:
         with _connect(account) as server:
             if account.username:
-                server.login(account.username, account.password)
+                _sign_in(server, account.username, account.password)
             refused = server.send_message(message)
     except smtplib.SMTPAuthenticationError as e:
         raise MailError("login", _said(e)) from None
@@ -143,6 +144,32 @@ def _connect(account: MailAccount) -> smtplib.SMTP:
             server.close()
             raise
     return server
+
+
+def _sign_in(server: smtplib.SMTP, username: str, password: str) -> None:
+    """Signs in, and still says what the server refused with when it hangs up after refusing.
+
+    smtplib tries every way of signing in that the server offers and only tells the last answer. Gmail closes the
+    connection after refusing the first, so the next try found it closed and all that was told was that the
+    server didn't answer, when it had said "534 Application-specific password required".
+    """
+    refusals: list[smtplib.SMTPAuthenticationError] = []
+    auth = server.auth
+
+    def remembering(*args, **options):
+        try:
+            return auth(*args, **options)
+        except smtplib.SMTPAuthenticationError as e:
+            refusals.append(e)
+            raise
+
+    server.auth = remembering
+    try:
+        server.login(username, password)
+    except smtplib.SMTPServerDisconnected:
+        if not refusals:
+            raise
+        raise refusals[-1] from None
 
 
 def _said(error: smtplib.SMTPException) -> str:

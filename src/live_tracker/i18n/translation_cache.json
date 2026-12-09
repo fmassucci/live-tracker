@@ -628,7 +628,7 @@
     "The mail server refused the address the message comes from.": "O servidor de e-mail recusou o endereço de onde a mensagem sai.",
     "The mail server refused the addresses the message goes to.": "O servidor de e-mail recusou os endereços para onde a mensagem vai.",
     "The mail server refused the message.": "O servidor de e-mail recusou a mensagem.",
-    "The mail server refused the user name or the password.": "O servidor de e-mail recusou o usuário ou a senha.",
+    "The mail server refused the user name or the password. Gmail and some others ask for an app password instead of the account's own.": "O servidor de e-mail recusou o usuário ou a senha. O Gmail e alguns outros pedem uma senha de app no lugar da senha da conta.",
     "The mail server refused these addresses: {addresses}": "O servidor de e-mail recusou estes endereços: {addresses}",
     "The name is too long.": "O nome é longo demais.",
     "The next photo only after it leaves the picture and comes back.": "A próxima foto, só depois que sair da imagem e voltar.",
