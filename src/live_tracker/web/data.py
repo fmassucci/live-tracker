@@ -101,7 +101,8 @@ def export_timecard(
         flash(request, "No one was recognized in this period.", "bad")
         return RedirectResponse("/settings#data", status_code=303)
     t = translator(request)
-    name = f"{t('Timecard').replace(' ', '_')}_{seen[0].at:%Y-%m-%d}_{seen[-1].at:%Y-%m-%d}"
+    # Named after the days chosen; a side left open takes the day of the first or last recognition.
+    name = f"{t('Timecard').replace(' ', '_')}_{first or seen[0].at.date()}_{last or seen[-1].at.date()}"
     return Response(
         _timecard(seen, people, t), media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.csv"},

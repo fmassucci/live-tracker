@@ -443,8 +443,11 @@ def test_the_timecard_has_each_person_s_first_and_last_time_of_the_day(app, cfg,
     _record(app, cfg, datetime(2026, 10, 22, 9, 0), kind="unknown", name=None)  # nobody: left out
     _record(app, cfg, datetime(2026, 10, 24, 8, 3))  # after the period
     response = client.post("/settings/data/timecard", data={"start": "2026-10-22", "end": "2026-10-23"})
-    assert response.headers["content-disposition"] == (
-        "attachment; filename*=UTF-8''Cart%C3%A3o_de_ponto_2026-10-22_2026-10-22.csv"
+    assert response.headers["content-disposition"] == (  # the days chosen, not the days someone was seen
+        "attachment; filename*=UTF-8''Cart%C3%A3o_de_ponto_2026-10-22_2026-10-23.csv"
+    )
+    assert "Cart%C3%A3o_de_ponto_2026-10-22_2026-10-24.csv" in (  # no days chosen: the first and the last seen
+        client.post("/settings/data/timecard").headers["content-disposition"]
     )
     assert response.content.decode("utf-8-sig").splitlines() == [
         "Data;Nome;Matrícula;Hora de entrada;Hora de saída",
