@@ -826,6 +826,18 @@ a.entry-name:hover { color: var(--orange-ink); }
 .user-remove { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px; margin: 14px 0 6px; }
 .user-remove .check { margin: 0; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 0; }
+/* Timecard: the account that sends the emails, set apart inside the automation's form, and what came of each day */
+.timecard-account { margin: 0 0 18px; padding: 16px 16px 0; border: 1px solid var(--line); border-radius: var(--radius-control); min-width: 0; }
+.timecard-account legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
+.timecard-account > .hint { margin: 0 0 14px; }
+.timecard-days { list-style: none; margin: 0; padding: 0; }
+.timecard-days li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.timecard-days li:first-child { padding-top: 0; border-top: 0; }
+.timecard-days li:last-child { padding-bottom: 0; }
+.timecard-days li > div { display: grid; gap: 3px; align-content: start; min-width: 0; }
+.timecard-days time { font-weight: 600; }
+.timecard-days p { margin: 0; overflow-wrap: anywhere; }
+.timecard-days .is-bad { color: var(--bad); font-weight: 600; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; font-weight: 550; }
 

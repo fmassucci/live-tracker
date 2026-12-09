@@ -1,7 +1,7 @@
 """Settings: the name and logo shown in the app, accounts, the app's addresses and the recognition screen's, and
 stopping the system.
 
-The Database panel's actions are in data.py.
+The Timecard panel's actions are in timecard.py, and the Database panel's in data.py.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from live_tracker.web.common import (
     flash, on_this_computer, page, require_admin, require_user, services, tablet_address, web_addresses,
 )
 from live_tracker.web.data import summary
+from live_tracker.web.timecard import panel as timecard_panel
 from live_tracker.web.vision_client import VisionClient
 
 router = APIRouter()
@@ -54,7 +55,8 @@ def settings_page(request: Request) -> HTMLResponse:
                 screen_cameras=screen_cameras, users=users, cfg=s.cfg, screen_base_url=tablet_address(request),
                 here_address=here, network_addresses=others, is_admin=admin_signed_in,
                 data_folder=s.cfg.paths.data_dir.resolve(), on_this_computer=on_this_computer(request),
-                summary=summary(request) if admin_signed_in else None, dated=False)
+                summary=summary(request) if admin_signed_in else None, dated=False,
+                timecard=timecard_panel(request) if admin_signed_in else None)
 
 
 @admin.post("/settings/identity")

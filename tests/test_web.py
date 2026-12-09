@@ -1,9 +1,10 @@
 import io
 import re
+import smtplib
 import threading
 import zipfile
 from dataclasses import replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,11 +15,15 @@ from conftest import FakeTools, place_model_file
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from live_tracker import mail
 from live_tracker.db import (
-    SCREEN_PIN, STOP_REQUESTS, AuditEntry, Camera, Device, DeviceCommand, DeviceInput, DeviceOutput, Event, Person, User, get_setting,
+    SCREEN_PIN, STOP_REQUESTS, AuditEntry, Camera, Device, DeviceCommand, DeviceInput, DeviceOutput, Event, Person,
+    TimecardDay, User, get_setting,
 )
 from live_tracker.devices.tuya import CloudDevice, CloudOutput
 from live_tracker.events import face_path
+from live_tracker.mail import MailAccount
+from live_tracker.timecard import Automation, load_automation
 from live_tracker.users import authenticate, create_user, is_admin, user_exists
 from live_tracker.web import common, kiosk
 from live_tracker.web.app import create_app
@@ -233,7 +238,7 @@ def _index(text):
 def test_settings_lists_its_parts_beside_the_menu(app, client):
     general, models = client.get("/settings").text, client.get("/settings/models").text
     assert "Nesta página" in general and "Nesta página" in models
-    assert _index(general) == ["identity", "accounts", "system", "data"]
+    assert _index(general) == ["identity", "accounts", "system", "timecard", "data"]
     assert _index(models)[0] == "model-faces" and _index(models)[-1] == "planned"  # each model, then Coming soon
     assert len(_index(models)) == models.count('class="panel model-card"') + 1
     for text in (general, models):
@@ -242,7 +247,7 @@ def test_settings_lists_its_parts_beside_the_menu(app, client):
         create_user(session, "caixa", "senha-do-caixa")
     with TestClient(app) as cashier:
         cashier.post("/login", data={"username": "caixa", "password": "senha-do-caixa"})
-        assert _index(cashier.get("/settings").text) == ["identity", "accounts", "system"]  # no Database
+        assert _index(cashier.get("/settings").text) == ["identity", "accounts", "system"]  # no Timecard or Database
 
 
 @pytest.fixture
@@ -278,11 +283,13 @@ def test_only_administrators_see_the_database_and_add_accounts(app, client, open
     with TestClient(app, client=("127.0.0.1", 50000)) as cashier:
         cashier.post("/login", data={"username": "caixa", "password": "senha-do-caixa"})
         text = cashier.get("/settings").text
-        assert 'id="data"' not in text and 'action="/settings/users"' not in text
+        assert 'id="data"' not in text and 'id="timecard"' not in text and 'action="/settings/users"' not in text
         assert cashier.post("/settings/users", data={"username": "chefe", "password": "senha-do-chefe",
                                                      "administrator": "true"}).status_code == 403
         assert cashier.post("/settings/data/export").status_code == 403
-        assert cashier.post("/settings/data/timecard").status_code == 403
+        assert cashier.post("/settings/timecard/download").status_code == 403
+        assert cashier.post("/settings/timecard/automation", data={"folder": "C:\\Ponto"}).status_code == 403
+        assert cashier.get("/settings/timecard/history").status_code == 403
         assert cashier.post("/settings/data/delete", data={"confirm": "true"}).status_code == 403
         assert cashier.get("/settings/data/summary").status_code == 403
         assert cashier.post("/settings/data-folder").status_code == 403
@@ -444,19 +451,166 @@ def test_the_timecard_has_each_person_s_first_and_last_time_of_the_day(app, cfg,
     _record(app, cfg, datetime(2026, 10, 22, 8, 5), name="Bia")  # deleted since; once, so no time out
     _record(app, cfg, datetime(2026, 10, 22, 9, 0), kind="unknown", name=None)  # nobody: left out
     _record(app, cfg, datetime(2026, 10, 24, 8, 3))  # after the period
-    response = client.post("/settings/data/timecard", data={"start": "2026-10-22", "end": "2026-10-23"})
+    response = client.post("/settings/timecard/download", data={"start": "2026-10-22", "end": "2026-10-23"})
     assert response.headers["content-disposition"] == (  # the days chosen, not the days someone was seen
         "attachment; filename*=UTF-8''Cart%C3%A3o_de_ponto_2026-10-22_2026-10-23.csv"
     )
     assert "Cart%C3%A3o_de_ponto_2026-10-22_2026-10-24.csv" in (  # no days chosen: the first and the last seen
-        client.post("/settings/data/timecard").headers["content-disposition"]
+        client.post("/settings/timecard/download").headers["content-disposition"]
     )
     assert response.content.decode("utf-8-sig").splitlines() == [
         "Data;Nome;Matrícula;Hora de entrada;Câmera de entrada;Hora de saída;Câmera de saída",
         "2026-10-22;Ana;1042;07:58:00;Portaria;17:58:00;Pátio",
         "2026-10-22;Bia;;08:05:00;;Sem saída;",
     ]
-    assert client.post("/settings/data/timecard", data={"start": "2026-11-01"}).url.path == "/settings"
+    nobody = client.post("/settings/timecard/download", data={"start": "2026-11-01"})
+    assert nobody.url.path == "/settings" and "Ninguém foi reconhecido neste período." in nobody.text
+    assert client.post("/settings/timecard/download", data={"start": "amanha"}).status_code == 400
+    with app.state.services.db.session() as session:  # who took people's times is on record
+        downloads = session.scalars(select(AuditEntry.detail).where(AuditEntry.action == "timecard downloaded")
+                                    .order_by(AuditEntry.id)).all()
+    assert downloads == ["2026-10-22 to 2026-10-23: 2", "all: 3"]
+
+
+ACCOUNT_FORM = {"host": "smtp.example.com", "security": "ssl", "username": "ponto@example.com", "password": "segredo"}
+
+
+def _timecard_settings(app) -> tuple[Automation, MailAccount]:
+    with app.state.services.db.session() as session:
+        return load_automation(session), mail.load_account(session)
+
+
+@pytest.fixture
+def folder(tmp_path) -> Path:
+    path = tmp_path / "ponto"
+    path.mkdir()
+    return path
+
+
+def test_the_timecard_automation_is_set_up_in_settings(app, client, folder):
+    text = client.get("/settings").text
+    assert "Salvar o cartão de ponto do dia às 23:30" in text and "Nenhum dia ainda." in text
+    response = client.post("/settings/timecard/automation", data={
+        "enabled": "true", "folder": f'"{folder}"', "emails": "rh@example.com; dono@example.com", **ACCOUNT_FORM})
+    assert response.url.path == "/settings" and "Configurações do cartão de ponto salvas." in response.text
+    assert f'value="{folder}"' in response.text and 'value="rh@example.com, dono@example.com"' in response.text
+    assert "segredo" not in response.text and "Já existe uma senha salva" in response.text  # never shown again
+    automation, account = _timecard_settings(app)
+    assert automation == Automation(True, str(folder), ("rh@example.com", "dono@example.com"), date.today().isoformat())
+    assert account == MailAccount("smtp.example.com", 465, "ssl", "ponto@example.com", "segredo")  # ssl's usual port
+    assert list(folder.iterdir()) == []  # the folder was only checked
+    # Saved again with the password left empty and the box unticked: the password stays, the automation stops.
+    client.post("/settings/timecard/automation", data={"folder": str(folder), **ACCOUNT_FORM, "password": "",
+                                                       "port": "2525"})
+    automation, account = _timecard_settings(app)
+    assert automation == Automation(False, str(folder), (), "")
+    assert account == MailAccount("smtp.example.com", 2525, "ssl", "ponto@example.com", "segredo")
+    client.post("/settings/timecard/automation", data={"folder": str(folder)})  # the server left empty: no account
+    assert _timecard_settings(app)[1] == MailAccount()
+    with app.state.services.db.session() as session:
+        changes = session.execute(select(AuditEntry.action, AuditEntry.detail).where(
+            AuditEntry.action.in_(("timecard automation changed", "mail account changed"))).order_by(AuditEntry.id)).all()
+    assert [tuple(change) for change in changes] == [
+        ("timecard automation changed", f"on, {folder}, rh@example.com, dono@example.com"),
+        ("mail account changed", "smtp.example.com:465, ponto@example.com"),  # never the password
+        ("timecard automation changed", f"off, {folder}, "),
+        ("mail account changed", "smtp.example.com:2525, ponto@example.com"),
+        ("mail account changed", "removed"),
+    ]
+
+
+def test_what_was_typed_comes_back_when_the_timecard_form_is_refused(app, client, folder):
+    typed = {"enabled": "true", "folder": str(folder), "emails": "rh@example.com, caixa", **ACCOUNT_FORM}
+    response = client.post("/settings/timecard/automation", data=typed)
+    assert "Isto não é um endereço de e-mail: caixa" in response.text
+    assert 'value="rh@example.com, caixa"' in response.text and 'value="smtp.example.com"' in response.text
+    assert "segredo" not in response.text  # the password isn't kept anywhere to show again
+    assert _timecard_settings(app) == (Automation(), MailAccount())  # nothing was saved
+    assert 'value="rh@example.com, caixa"' not in client.get("/settings").text  # only on the page that refused it
+    refused = {
+        "Preencha a pasta onde o arquivo é salvo.": {"enabled": "true"},
+        "Escreva o caminho completo da pasta": {"enabled": "true", "folder": "ponto"},
+        "Preencha o servidor de saída de e-mail.": {"username": "ponto@example.com"},
+        "A porta deve ser um número de 1 a 65535.": {**ACCOUNT_FORM, "port": "70000"},
+        "Preencha o endereço de onde os e-mails saem.": {**ACCOUNT_FORM, "username": "ponto"},
+        "Preencha a senha da conta de e-mail.": {**ACCOUNT_FORM, "password": ""},
+    }
+    for error, form in refused.items():
+        assert error in client.post("/settings/timecard/automation", data=form).text, error
+    assert _timecard_settings(app) == (Automation(), MailAccount())
+    assert client.post("/settings/timecard/automation", data={"security": "telnet"}).status_code == 400
+    # A user name that isn't an address is fine once the address the emails come from is given.
+    client.post("/settings/timecard/automation", data={**ACCOUNT_FORM, "username": "ponto", "sender": "rh@example.com"})
+    assert _timecard_settings(app)[1].address == "rh@example.com"
+
+
+def test_a_folder_out_of_reach_or_addresses_without_an_account_are_saved_with_a_warning(app, client, tmp_path):
+    """The network may be down right now; the system keeps trying, and the list says what came of each day."""
+    missing = tmp_path / "rede" / "ponto"
+    response = client.post("/settings/timecard/automation", data={
+        "enabled": "true", "folder": str(missing), "emails": "rh@example.com"})
+    assert "Configurações do cartão de ponto salvas." in response.text
+    assert "A pasta não pode ser usada agora. A pasta não foi encontrada." in response.text
+    assert "Para enviar o arquivo por e-mail, preencha a conta que envia os e-mails." in response.text
+    assert _timecard_settings(app)[0] == Automation(True, str(missing), ("rh@example.com",), date.today().isoformat())
+
+
+def test_save_and_test_now_saves_today_s_file_and_sends_it(app, cfg, client, folder, mail_server):
+    _record(app, cfg, datetime.now())
+    form = {"folder": str(folder), "emails": "rh@example.com", **ACCOUNT_FORM, "test": "true"}
+    response = client.post("/settings/timecard/automation", data=form)
+    name = f"Cartão_de_ponto_{date.today()}.csv"
+    assert f"Teste: o arquivo foi salvo como {folder / name}." in response.text
+    assert "Teste: o e-mail foi enviado para rh@example.com." in response.text
+    assert len((folder / name).read_bytes().decode("utf-8-sig").splitlines()) == 2  # the day so far
+    [message] = mail_server.messages
+    assert message["Subject"] == f"Cartão de ponto de {date.today():%d/%m/%Y} (teste)"
+    assert "Este é um teste enviado pelas Configurações." in message.get_body(("plain",)).get_content()
+    assert mail_server.connections == [("smtp.example.com", 465, "ssl")]
+    automation, _ = _timecard_settings(app)
+    assert not automation.enabled  # testing doesn't switch it on
+    with app.state.services.db.session() as session:
+        assert session.scalars(select(TimecardDay)).all() == []  # nor does it count as the day's own file
+        assert session.scalar(select(AuditEntry.detail).where(AuditEntry.action == "timecard tested"))
+    # Both failing: each says why, with what the system and the server answered.
+    mail_server.login_error = smtplib.SMTPAuthenticationError(535, b"5.7.8 Authentication failed")
+    response = client.post("/settings/timecard/automation", data={**form, "folder": str(folder / "nenhuma")})
+    assert "Teste: o arquivo não foi salvo. A pasta não foi encontrada." in response.text
+    assert ("Teste: o e-mail não foi enviado. O servidor de e-mail recusou o usuário ou a senha. "
+            "535 5.7.8 Authentication failed") in response.text
+    # No address: only the folder is tried.
+    response = client.post("/settings/timecard/automation", data={"folder": str(folder), "test": "true"})
+    assert "Teste: o arquivo foi salvo como" in response.text and "e-mail" not in _toasts(response.text)
+
+
+def _toasts(text: str) -> str:
+    """The messages a page shows in its corner."""
+    return " ".join(re.findall(r'<div class="toast .*?</div>', text, flags=re.S))
+
+
+def test_settings_lists_what_came_of_each_day_s_timecard(app, client, folder):
+    yesterday, long_ago = date.today() - timedelta(days=1), date.today() - timedelta(days=20)
+    at = datetime.combine(yesterday, time(23, 30))
+    with app.state.services.db.session() as session:
+        session.add(TimecardDay(day=yesterday, people=4, file_state="failed", file_path="\\\\servidor\\ponto",
+                                file_problem="folder-missing", file_detail="O caminho da rede não foi encontrado (WinError 53)",
+                                mail_state="done", mail_at=at, mail_to="rh@example.com", mail_detail="saiu@example.com",
+                                tries=3, tried_at=at + timedelta(minutes=30)))
+        session.add(TimecardDay(day=long_ago, people=2, file_state="done", file_at=datetime.combine(long_ago, time(23, 30)),
+                                file_path="C:\\Ponto\\x.csv", mail_state="failed", mail_to="rh@example.com",
+                                mail_problem="login", mail_detail="535 Authentication failed", tries=40,
+                                tried_at=datetime.combine(long_ago, time(23, 30))))
+    client.post("/settings/timecard/automation", data={"enabled": "true", "folder": str(folder)})
+    for text in (client.get("/settings").text, client.get("/settings/timecard/history").text):
+        assert "Não salvo</strong> A pasta não foi encontrada." in text
+        assert "\\\\servidor\\ponto · O caminho da rede não foi encontrado (WinError 53)" in text
+        assert f"Enviado em {yesterday:%d/%m} 23:30" in text and "O servidor de e-mail recusou estes endereços: saiu@example.com" in text
+        assert f"Tentativas: 3. Última: {at + timedelta(minutes=30):%d/%m %H:%M}." in text
+        assert text.count("O sistema continua tentando.") == 1  # yesterday's
+        assert "Não enviado</strong> O servidor de e-mail recusou o usuário ou a senha." in text
+        assert text.count("O sistema não tenta mais: baixe este dia acima.") == 1  # the one from long ago
+        assert text.index(f"{yesterday:%d/%m/%Y}") < text.index(f"{long_ago:%d/%m/%Y}")  # newest first
+    assert "<html" not in client.get("/settings/timecard/history").text  # the list alone
 
 
 def test_the_count_follows_the_days_chosen(app, cfg, client):

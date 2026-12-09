@@ -22,7 +22,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from sqlalchemy import func, select
 
-from live_tracker.db import Camera, Event, Person, audit
+from live_tracker.db import Camera, Event, audit
 from live_tracker.events import delete_events, in_period
 from live_tracker.i18n import Translator
 from live_tracker.web.common import (
@@ -80,33 +80,6 @@ def export_records(
              [(s.cfg.paths.data_dir / picture, picture) for picture in pictures.values()]),
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.zip"},
-    )
-
-
-@router.post("/settings/data/timecard")
-def export_timecard(
-    request: Request, start: str = Form(""), end: str = Form(""), user: str = Depends(require_admin)
-) -> Response:
-    """A spreadsheet with each person's first and last recognition of each day, at any camera."""
-    first, last = _period(start, end)
-    with services(request).db.session() as session:
-        seen = session.execute(
-            select(Event.person_id, Event.person_name, Event.at, Event.camera_id)
-            .where(in_period(first, last), Event.kind == "recognized").order_by(Event.at)
-        ).all()
-        people = {p.id: (p.name, p.registration) for p in session.scalars(select(Person))}
-        camera_names = {c.id: c.name for c in session.scalars(select(Camera))}
-        if seen:
-            audit(session, user, "timecard downloaded", f"{_describe(first, last)}: {len(seen)}")
-    if not seen:
-        flash(request, "No one was recognized in this period.", "bad")
-        return RedirectResponse("/settings#data", status_code=303)
-    t = translator(request)
-    # Named after the days chosen; a side left open takes the day of the first or last recognition.
-    name = f"{t('Timecard').replace(' ', '_')}_{first or seen[0].at.date()}_{last or seen[-1].at.date()}"
-    return Response(
-        _timecard(seen, people, camera_names, t), media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}.csv"},
     )
 
 
@@ -185,39 +158,6 @@ def _table(events: list[Event], pictures: dict[int, str], camera_names: dict[int
             camera_names.get(e.camera_id, ""), t(ACTIONS[e.action]) if e.action in ACTIONS else "",
             t.number(e.score), pictures.get(e.id, ""),
         ])
-    return text.getvalue().encode("utf-8-sig")
-
-
-def _timecard(
-    seen: list, people: dict[int, tuple[str, str]], camera_names: dict[int, str], t: Translator
-) -> bytes:
-    """One row per person and day: when and at which camera they were first and last recognized.
-    `seen` is in order of time.
-
-    Someone recognized only once in a day has no time out, which the row says in words, and no camera for it.
-    A person deleted since then keeps the name their records have, with no registration number;
-    a camera deleted since then has no name.
-    """
-    days: dict[tuple, list[tuple[datetime, int | None]]] = {}
-    for person_id, person_name, at, camera_id in seen:
-        ends = days.setdefault((at.date(), person_id if person_id in people else person_name), [(at, camera_id)] * 2)
-        ends[1] = (at, camera_id)
-    table = []
-    for (day, person), ((time_in, camera_in), (time_out, camera_out)) in days.items():
-        person_name, registration = people.get(person) or (person or "", "")
-        left = time_out > time_in
-        table.append([
-            day.isoformat(), person_name, registration,
-            time_in.strftime("%H:%M:%S"), camera_names.get(camera_in, ""),
-            time_out.strftime("%H:%M:%S") if left else t("No time out"),
-            camera_names.get(camera_out, "") if left else "",
-        ])
-    text = io.StringIO()
-    rows = csv.writer(text, delimiter=";" if t.language == "pt" else ",")
-    rows.writerow([
-        t("Date"), t("Name"), t("Registration number"), t("Time in"), t("Camera in"), t("Time out"), t("Camera out"),
-    ])
-    rows.writerows(sorted(table, key=lambda row: (row[0], row[1].casefold())))
     return text.getvalue().encode("utf-8-sig")
 
 

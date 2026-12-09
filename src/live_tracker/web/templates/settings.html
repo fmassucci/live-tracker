@@ -25,6 +25,7 @@
     <li><a href="#accounts" data-for="accounts"><span class="page-index-name">{{ t("Accounts") }}</span></a></li>
     <li><a href="#system" data-for="system"><span class="page-index-name">{{ t("System") }}</span></a></li>
     {% if is_admin %}
+    <li><a href="#timecard" data-for="timecard"><span class="page-index-name">{{ t("Timecard") }}</span></a></li>
     <li><a href="#data" data-for="data"><span class="page-index-name">{{ t("Database") }}</span></a></li>
     {% endif %}
   </ul>
@@ -236,6 +237,101 @@
   </section>
 
   {% if is_admin %}
+  {% set f = timecard.form %}
+  <section class="settings-block" id="timecard">
+    <div>
+      <h2>{{ t("Timecard") }}</h2>
+      <p>{{ t("A spreadsheet (CSV) with one line per person and day: the first and the last time they were recognized at any camera, and at which. People who weren't recognized are left out.") }}</p>
+      <p>{{ t("Only administrators see this part.") }}</p>
+    </div>
+    <div>
+      <form class="subpanel" method="post" action="/settings/timecard/download" style="margin-bottom: 18px">
+        <h3>{{ t("Download") }}</h3>
+        <div class="date-range">
+          <div class="field">
+            <label for="timecard-start">{{ t("From") }}</label>
+            <input type="date" id="timecard-start" name="start">
+          </div>
+          <div class="field">
+            <label for="timecard-end">{{ t("To") }}</label>
+            <input type="date" id="timecard-end" name="end">
+          </div>
+        </div>
+        <span class="hint">{{ t("Leave the dates empty to include every record.") }}</span>
+        <div class="actions" style="margin-top: 16px">
+          <button class="button">{{ icon("download") }}{{ t("Download timecard") }}</button>
+        </div>
+      </form>
+      {# One form for the automation and the account that sends its emails: saving one never loses what was typed
+         in the other. Save and test now saves both first. #}
+      <form class="subpanel" id="timecard-automation" method="post" action="/settings/timecard/automation" style="margin-bottom: 18px">
+        <h3>{{ t("Every day, by itself") }}</h3>
+        <label class="check">
+          <input type="checkbox" name="enabled" value="true" {% if f.enabled %}checked{% endif %}>
+          <span>{{ t("Save the day's timecard at {time}", time=timecard.run_at) }}<span class="hint">{{ t("One file per day, with the day in its name. The system must be running: when the computer is off at that time, the file is saved once the system starts again.") }}</span></span>
+        </label>
+        <div class="field">
+          <label for="timecard-folder">{{ t("Folder") }}</label>
+          <input type="text" id="timecard-folder" name="folder" value="{{ f.folder }}" maxlength="400" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="{{ timecard.folder_examples[0] }}">
+          <span class="hint">{{ t("Its whole path, as the computer where the system is installed sees it: {local} or, on the network, {network}. The folder must exist already.", local=timecard.folder_examples[0], network=timecard.folder_examples[1]) }}</span>
+        </div>
+        <div class="field">
+          <label for="timecard-emails">{{ t("Also send it by email to") }}</label>
+          <input type="text" id="timecard-emails" name="emails" value="{{ f.emails }}" maxlength="500" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <span class="hint">{{ t("Optional. Separate several addresses with commas. The file has people's names and times: send it only to who may see them.") }}</span>
+        </div>
+        <fieldset class="timecard-account">
+          <legend>{{ t("Account that sends the emails") }}</legend>
+          <p class="hint">{{ t("Only needed to send by email. Use the outgoing server (SMTP) of a mailbox you have, with its user name and password: the mail provider says which server and port.") }}</p>
+          <div class="field-pair">
+            <div class="field">
+              <label for="mail-host">{{ t("Outgoing server (SMTP)") }}</label>
+              <input type="text" id="mail-host" name="host" value="{{ f.host }}" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="smtp.example.com">
+            </div>
+            <div class="field">
+              <label for="mail-security">{{ t("Security") }}</label>
+              <select id="mail-security" name="security">
+                {% for key, label in timecard.securities.items() %}
+                <option value="{{ key }}" {% if f.security == key %}selected{% endif %}>{{ t(label) }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="mail-port">{{ t("Port") }}</label>
+            <input type="number" id="mail-port" name="port" value="{{ f.port }}" min="1" max="65535" inputmode="numeric">
+            <span class="hint">{{ t("Empty: the usual one for the security chosen.") }}</span>
+          </div>
+          <div class="field-pair">
+            <div class="field">
+              <label for="mail-username">{{ t("User name") }}</label>
+              <input type="text" id="mail-username" name="username" value="{{ f.username }}" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="mail-password">{{ t("Password") }}</label>
+              <input type="password" id="mail-password" name="password" maxlength="200" autocomplete="new-password" placeholder="{{ t('A password is saved') if timecard.password_set else '' }}">
+              {% if timecard.password_set %}<span class="hint">{{ t("Leave it empty to keep the current password.") }}</span>{% endif %}
+            </div>
+          </div>
+          <div class="field">
+            <label for="mail-sender">{{ t("Address the emails come from") }}</label>
+            <input type="text" id="mail-sender" name="sender" value="{{ f.sender }}" maxlength="120" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <span class="hint">{{ t("Empty: the user name, when it is the mailbox's address.") }}</span>
+          </div>
+        </fieldset>
+        <div class="actions" style="margin-bottom: 8px">
+          <button class="button" data-busy-text="{{ t('Saving...') }}">{{ t("Save") }}</button>
+          <button class="button button-quiet" name="test" value="true" data-busy-text="{{ t('Testing...') }}">{{ t("Save and test now") }}</button>
+        </div>
+        <span class="hint">{{ t("The test saves today's timecard, as it is so far, in the folder and sends it to the addresses. Tonight's file takes its place.") }}</span>
+      </form>
+      <div class="subpanel" id="timecard-history">
+        <h3>{{ t("What came of each day") }}</h3>
+        <div hx-get="/settings/timecard/history" hx-trigger="every 30s">{% include "_timecard_history.html" %}</div>
+      </div>
+    </div>
+  </section>
+
   <section class="settings-block" id="data">
     <div>
       <h2>{{ t("Database") }}</h2>
@@ -277,10 +373,8 @@
         <span class="hint">{{ t("Leave the dates empty to include every record.") }}</span>
         <div class="actions" style="margin: 16px 0 8px">
           <button class="button" formnovalidate>{{ icon("download") }}{{ t("Download .zip") }}</button>
-          <button class="button button-quiet" formaction="/settings/data/timecard" formnovalidate>{{ icon("download") }}{{ t("Download timecard") }}</button>
         </div>
         <span class="hint">{{ t("A spreadsheet of the records (CSV) and their pictures. The pictures show people's faces: keep the file somewhere safe.") }}</span>
-        <span class="hint">{{ t("Timecard: a spreadsheet (CSV) with one line per person and day, with the first and the last time they were recognized at any camera. People who weren't recognized are left out.") }}</span>
         <div class="danger-zone" style="margin-top: 18px">
           <label class="check"><input type="checkbox" name="confirm" value="true" required><span>{{ t("I understand this can't be undone") }}</span></label>
           <button class="button button-danger" formaction="/settings/data/delete">{{ icon("trash") }}{{ t("Delete records and pictures") }}</button>

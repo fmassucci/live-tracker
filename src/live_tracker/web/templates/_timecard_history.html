@@ -1,0 +1,41 @@
+{# Settings, Timecard: what came of each day's file and email, newest first. The page asks for it again every half
+   minute, since the recognition service fills it in by itself. #}
+{% macro at(when) %}{{ t.day_month(when) }} {{ when.strftime("%H:%M") }}{% endmacro %}
+{% if not timecard.days %}
+<p class="muted">{{ t("No day yet. Each day appears here once its file is due.") }}</p>
+{% else %}
+<ul class="timecard-days">
+  {% for d in timecard.days %}
+  {% set failed = d.file_state == "failed" or d.mail_state == "failed" %}
+  <li>
+    <div>
+      <time datetime="{{ d.day }}">{{ t.short_date(d.day) }}</time>
+      {% if d.tries %}<span class="hint">{{ t("People: {count}", count=d.people) }}</span>{% endif %}
+    </div>
+    <div>
+      {% if d.file_state == "done" %}
+      <p>{{ t("Saved on {when}", when=at(d.file_at)) }} <span class="hint">{{ d.file_path }}</span></p>
+      {% elif d.file_state == "failed" %}
+      <p><strong class="is-bad">{{ t("Not saved") }}</strong> {{ t(timecard.problems.get(d.file_problem, d.file_problem)) }}</p>
+      <p class="hint">{{ d.file_path }}{% if d.file_detail %} · {{ d.file_detail }}{% endif %}</p>
+      {% else %}
+      <p class="muted">{{ t("Waiting to be saved") }}</p>
+      {% endif %}
+      {% if d.mail_state == "done" %}
+      <p>{{ t("Sent on {when}", when=at(d.mail_at)) }} <span class="hint">{{ d.mail_to }}</span></p>
+      {% if d.mail_detail %}<p class="hint">{{ t("The mail server refused these addresses: {addresses}", addresses=d.mail_detail) }}</p>{% endif %}
+      {% elif d.mail_state == "failed" %}
+      <p><strong class="is-bad">{{ t("Not sent") }}</strong> {{ t(timecard.problems.get(d.mail_problem, d.mail_problem)) }}</p>
+      <p class="hint">{{ d.mail_to }}{% if d.mail_detail %} · {{ d.mail_detail }}{% endif %}</p>
+      {% elif d.mail_state == "waiting" %}
+      <p class="muted">{{ t("Waiting to be sent") }}</p>
+      {% endif %}
+      {% if failed %}
+      <p class="hint">{{ t("Tries: {count}. Last: {when}.", count=d.tries, when=at(d.tried_at)) }}
+        {{ t("The system keeps trying.") if timecard.on and d.day >= timecard.tried_from else t("The system no longer tries: download this day above.") }}</p>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
