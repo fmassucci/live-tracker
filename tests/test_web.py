@@ -321,7 +321,7 @@ def test_stop_the_system_stops_the_service_and_then_the_web_ui(app, stops):
         here.post("/login", data={"username": "admin", "password": "admin"})
         assert 'action="/settings/stop"' in here.get("/settings").text
         app.state.services.vision = StoppingVision(answers=3)
-        response = here.post("/settings/stop", data={"confirm": "true"})
+        response = here.post("/settings/stop")  # one click: there is nothing to tick
     assert response.status_code == 200 and "O sistema está desligado" in response.text
     assert app.state.services.vision.answers == -1  # the page came once the service no longer answered
     assert stops == [True]
@@ -335,7 +335,7 @@ def test_stopping_says_when_the_service_takes_a_while(app, stops, monkeypatch):
     with TestClient(app, client=("127.0.0.1", 50000)) as here:
         here.post("/login", data={"username": "admin", "password": "admin"})
         app.state.services.vision = StoppingVision(answers=100)
-        text = here.post("/settings/stop", data={"confirm": "true"}).text
+        text = here.post("/settings/stop").text
     assert "O sistema está sendo desligado" in text and "termina sozinho em até um minuto" in text
     assert stops == [True]  # the web UI stops all the same
 
@@ -344,17 +344,13 @@ def test_only_an_administrator_on_this_computer_stops_the_system(app, client, st
     text = client.get("/settings").text  # an administrator, on a phone
     assert 'action="/settings/stop"' not in text
     assert "Para desligar o sistema, acesse as Configurações no computador onde ele está instalado." in text
-    assert client.post("/settings/stop", data={"confirm": "true"}).status_code == 403
+    assert client.post("/settings/stop").status_code == 403
     with app.state.services.db.session() as session:
         create_user(session, "caixa", "senha-do-caixa")
     with TestClient(app, client=("127.0.0.1", 50000)) as cashier:
         cashier.post("/login", data={"username": "caixa", "password": "senha-do-caixa"})
-        assert 'id="stop"' not in cashier.get("/settings").text
-        assert cashier.post("/settings/stop", data={"confirm": "true"}).status_code == 403
-    with TestClient(app, client=("127.0.0.1", 50000)) as here:
-        here.post("/login", data={"username": "admin", "password": "admin"})
-        response = here.post("/settings/stop", follow_redirects=False)  # the box not ticked
-        assert response.headers["location"] == "/settings#stop"
+        assert 'action="/settings/stop"' not in cashier.get("/settings").text
+        assert cashier.post("/settings/stop").status_code == 403
     assert stops == []
     with app.state.services.db.session() as session:
         assert get_setting(session, STOP_REQUESTS) is None

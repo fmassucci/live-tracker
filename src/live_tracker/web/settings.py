@@ -130,16 +130,11 @@ def remove_screen_pin(request: Request, user: str = Depends(require_admin)) -> R
 
 
 @admin.post("/settings/stop", response_model=None)
-def stop_system(
-    request: Request, confirm: bool = Form(False), user: str = Depends(require_admin)
-) -> HTMLResponse | RedirectResponse:
+def stop_system(request: Request, user: str = Depends(require_admin)) -> HTMLResponse:
     """Stops the recognition service, then this web UI, as closing both their windows would. Only from a browser
     on this computer: the system can only be started again here."""
     if not on_this_computer(request):
         raise HTTPException(403)
-    if not confirm:
-        flash(request, "Confirm that nothing is recorded until the system starts again.", "bad")
-        return RedirectResponse("/settings#stop", status_code=303)
     s = services(request)
     running = s.vision.status() is not None
     with s.db.session() as session:
