@@ -153,8 +153,9 @@ this computer, set `[web] host = "127.0.0.1"`. The recognition screen's address 
    - **ESP32 boards** with the Live Tracker firmware connect through an MQTT broker (`firmware/README.md`):
      set `[mqtt]` in `config.toml`, and boards appear on the page by themselves, to be named.
 5. **Settings:** name and logo shown in the app and accounts. *System* has the addresses for this computer,
-   phones and tablets, and the recognition screen's address. *Database*, for administrators, has where the images
-   are stored, and downloads or deletes records with their pictures.
+   phones and tablets, and the recognition screen's address. *Timecard*, for administrators, downloads each
+   person's first and last time of the day, and saves and emails it by itself every night (see below). *Database*,
+   for administrators, has where the images are stored, and downloads or deletes records with their pictures.
 
 ### A tablet as camera and screen
 
@@ -216,7 +217,8 @@ to the catalog.
 ## Data and privacy
 
 ```
-data/live-tracker.db     people, photos, face data, cameras, devices (with Tuya keys), records, accounts, audit log
+data/live-tracker.db     people, photos, face data, cameras, devices (with Tuya keys), records, accounts, audit log,
+                         the mail account's password
 data/photos/<id>/        face photos
 data/snapshots/<day>/    one picture per decision (and a face crop), deleted after [storage] retention_days
 data/branding/logo.png   the logo set in Settings
@@ -231,6 +233,27 @@ Settings, Database (administrators only):
 - *Download .zip* sends the records of the days chosen (or all of them) as a spreadsheet, `Registros_<first
   day>_<last day>.csv` (semicolons in Portuguese, for Excel), with their pictures in `snapshots/<day>/`.
 - *Delete records and pictures* deletes the same records, after confirming. Both go to the audit log.
+
+Settings, Timecard (administrators only):
+
+- *Download timecard* sends a spreadsheet of the days chosen, `Cartão_de_ponto_<first day>_<last day>.csv`, with
+  one line per person and day: name, registration number, the first and the last time they were recognized at any
+  camera, and at which camera. Someone recognized once in a day has `Sem saída` for the time out. People who
+  weren't recognized are left out.
+- *Every day, by itself* saves the day's file, `Cartão_de_ponto_<day>.csv`, at 23:30 in the folder set there, and
+  sends it to the addresses set there, if any. The recognition service does it, so no browser has to be open.
+  A day nobody was recognized still gets its file, with only the headings, so a missing file always means
+  something went wrong. Recognitions between 23:30 and midnight aren't in that night's file.
+- The folder is written as the computer that runs the system sees it, and must exist. On the network use
+  `\\server\share\folder` rather than a drive letter, which only exists for the Windows user who mapped it.
+- Sending needs the outgoing server (SMTP) of a mailbox, with its user name and password. The password is kept
+  in the database as it is, since the server needs it to sign in: use a mailbox made for this, or an app password.
+- The folder and the email don't wait for each other: either can fail without holding the other. *What came of
+  each day* lists every day's file and email, and why one failed, with what Windows or the mail server said. A day
+  that failed is tried again after 10 minutes, then less often, up to once an hour, for a week; saving the
+  settings again tries right away. A day that ended while the computer was off is done once the system starts
+  again, up to a week back.
+- *Save and test now* saves today's file as it is so far and sends it, to check the folder and the account.
 
 `data/` holds biometric data and `config.toml` may hold camera passwords; both are git-ignored. Never commit them
 or copy them to shared drives, and keep the server's disk encrypted (BitLocker on Windows, LUKS on Linux).
